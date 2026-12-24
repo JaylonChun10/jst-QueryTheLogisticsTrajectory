@@ -64,7 +64,7 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(list(self.root.iterdir()), [self.exe])
 
     def test_install(self):
-        with patch.object(u.subprocess, "Popen") as launch:
+        with patch.object(u, "launch_checked") as launch:
             u.replace_and_launch(u.download(u.latest()))
             launch.assert_called_once()
         self.assertEqual(self.exe.read_bytes(), b"new")
@@ -73,4 +73,11 @@ class UpdateTests(unittest.TestCase):
     def test_launch_failure(self):
         with patch.object(u.subprocess, "Popen", side_effect=OSError), self.assertRaises(OSError):
             u.replace_and_launch(u.download(u.latest()))
+        self.assertEqual(self.exe.read_bytes(), b"old")
+
+    def test_early_exit_rolls_back(self):
+        with patch.object(u.subprocess, "Popen") as launch:
+            launch.return_value.poll.return_value = 1
+            with self.assertRaisesRegex(OSError, "已恢复旧版"):
+                u.replace_and_launch(u.download(u.latest()))
         self.assertEqual(self.exe.read_bytes(), b"old")

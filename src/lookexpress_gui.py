@@ -559,7 +559,9 @@ class App:
             return
         self._update_job("正在检查更新…", updater.latest, self._offer_update, automatic)
 
-    def _update_job(self, status, task, done, quiet=False):
+    def _update_job(self, status, task, done, quiet=False, installing=False):
+        if installing:
+            self.root.attributes("-disabled", True)
         self.update_btn.configure(state="disabled")
         self.update_status.configure(text=status)
         result = Future()
@@ -574,6 +576,8 @@ class App:
             if not result.done():
                 self.root.after(150, poll)
                 return
+            if installing:
+                self.root.attributes("-disabled", False)
             self.update_btn.configure(state="normal")
             self.update_status.configure(text=f"v{updater.VERSION}")
             try:
@@ -612,8 +616,17 @@ class App:
                 return
             if messagebox.askyesno("新版已校验", "立即安装并重启？未保存的输入和结果将丢失。\n"
                                    "如需导出，请先选“否”。", default="no"):
-                updater.replace_and_launch(path)
-                self.root.destroy()
+                self._update_job("等待新版启动…", lambda file=path: self._replace(file),
+                                 lambda _: self.root.destroy(), installing=True)
+                path = None
+        finally:
+            if path is not None:
+                path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _replace(path):
+        try:
+            updater.replace_and_launch(path)
         finally:
             path.unlink(missing_ok=True)
 
@@ -1074,6 +1087,21 @@ class App:
 def main():
     root = tk.Tk()
     App(root)
+    marker = os.environ.pop("LOOKEXPRESS_READY", None)
+    if marker:
+        def ready():
+            if not root.winfo_viewable():
+                root.after(50, ready)
+                return
+            try:
+                with open(marker, "x", encoding="ascii") as f:
+                    f.write(updater.VERSION)
+            except OSError:
+                root.destroy()
+                return
+            if "--smoke-test" in sys.argv:
+                root.destroy()
+        root.after(100, ready)
     root.mainloop()
 
 

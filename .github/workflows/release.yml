@@ -31,12 +31,10 @@ jobs:
           pathlib.Path("src/release_info.py").write_text(
               f"VERSION = {tag[1:]!r}\nREPOSITORY = {repo!r}\n", encoding="utf-8")
       - run: python -m pip install pywin32 requests openpyxl xlrd "pyinstaller>=6.9,<7"
-      - name: Install UPX for smaller executable
-        run: |
-          choco install upx --no-progress -y
-          upx --version
       - run: python -m unittest discover -s tests -v
       - run: python -m PyInstaller --noconfirm src/聚水潭物流轨迹查询.spec
+      - name: Verify packaged window startup
+        run: python tools/smoke_exe.py dist/聚水潭物流轨迹查询.exe
       - name: Publish Windows executable
         env:
           GH_TOKEN: ${{ github.token }}

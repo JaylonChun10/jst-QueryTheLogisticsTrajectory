@@ -90,6 +90,26 @@ def download(release):
         raise
 
 
+def launch_checked(exe, smoke=False, timeout=45):
+    # A successful Popen only confirms that the one-file bootloader started.
+    with tempfile.TemporaryDirectory() as folder:
+        marker = Path(folder) / "ready"
+        env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1",
+                   LOOKEXPRESS_READY=str(marker))
+        args = [str(exe)] + (["--smoke-test"] if smoke else [])
+        proc = subprocess.Popen(args, cwd=exe.parent, env=env)
+        deadline = time.monotonic() + timeout
+        while not marker.exists():
+            if proc.poll() is not None:
+                raise OSError("新版在主窗口打开前退出。")
+            if time.monotonic() >= deadline:
+                raise OSError("等待新版主窗口超时，请关闭可能残留的启动错误弹窗。")
+            time.sleep(0.1)
+        if smoke:
+            if proc.wait(timeout=15) or marker.read_text() != VERSION:
+                raise OSError("安装包启动测试失败或版本不一致。")
+
+
 def replace_and_launch(path):
     # Windows allows renaming an in-use executable on local NTFS volumes.
     # Keep the previous version until the next successful download.
@@ -98,11 +118,10 @@ def replace_and_launch(path):
     try:
         path.rename(EXE)
         try:
-            env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
-            subprocess.Popen([str(EXE)], cwd=DIRECTORY, env=env)
-        except OSError:
+            launch_checked(EXE)
+        except Exception:
             EXE.rename(path)
             raise
-    except OSError:
+    except Exception as exc:
         backup.rename(EXE)
-        raise
+        raise OSError(f"{exc} 已恢复旧版。") from exc
