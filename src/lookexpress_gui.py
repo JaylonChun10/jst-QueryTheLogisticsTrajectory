@@ -99,6 +99,30 @@ POST_DATA = (
 
 CSV_FIELDS = ["出仓单号", "快递单号", "物流状态", "物流公司", "最新状态", "最新轨迹", "轨迹时间"]
 
+# ---------------------------------------------------------------------------
+# 界面主题（聚水潭 erp321 品牌色）
+# ---------------------------------------------------------------------------
+
+# 品牌主色与辅助色
+BRAND_BLUE = "#0b4fd7"      # 主蓝（按钮 / 强调）
+BRAND_BLUE_DARK = "#083ba6"  # 主蓝深色（按下 / 悬停）
+BRAND_TEAL = "#11a5a2"      # 辅助青绿（次要强调）
+TEXT_DARK = "#24344a"       # 深蓝灰（标题 / 主文字）
+TEXT_MID = "#3d4d66"        # 中灰蓝（次要文字）
+TEXT_MUTED = "#8593a8"      # 弱文字（说明 / 占位）
+BG_MAIN = "#eef2f9"         # 主背景（聚水潭浅蓝灰）
+BG_CARD = "#ffffff"         # 卡片背景（纯白）
+BG_INPUT = "#f7faff"        # 输入区背景
+BORDER = "#dfe6f1"          # 边框 / 分隔线
+ACCENT_ORANGE = "#f5a524"   # 警示 / 进度强调
+
+# 结果状态配色
+STATUS_HAS = "#0f9d58"      # 有轨迹（绿）
+STATUS_NONE = "#8593a8"     # 无轨迹（灰）
+STATUS_FAIL = "#e5484d"     # 失败（红）
+
+APP_FONT = "微软雅黑"
+
 
 # ---------------------------------------------------------------------------
 # 业务逻辑（与命令行版一致）
@@ -310,6 +334,73 @@ def read_excel(path: str):
 
 
 # ---------------------------------------------------------------------------
+# 界面主题构建
+# ---------------------------------------------------------------------------
+
+def apply_theme(root):
+    """基于聚水潭品牌色构建 ttk 主题与全局样式，返回已配置的 ttk.Style。"""
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except tk.TclError:
+        pass
+
+    style.configure(".", font=(APP_FONT, 10), foreground=TEXT_DARK, background=BG_MAIN)
+
+    # 卡片式分组框
+    style.configure("Card.TLabelframe", background=BG_CARD, bordercolor=BORDER,
+                    borderwidth=1, relief="solid", padding=12)
+    style.configure("Card.TLabelframe.Label", background=BG_CARD, foreground=TEXT_DARK,
+                    font=(APP_FONT, 10, "bold"), padding=(2, 0))
+
+    # 按钮：主按钮（品牌蓝）与次按钮（浅底）
+    style.configure("TButton", font=(APP_FONT, 9), foreground=TEXT_DARK,
+                    background="#eef2f9", bordercolor=BORDER, focuscolor=BG_CARD,
+                    padding=(8, 3), relief="flat")
+    style.map("TButton",
+              background=[("active", "#e2e9f3"), ("pressed", "#d6e0ef")],
+              foreground=[("disabled", TEXT_MUTED)])
+
+    style.configure("Primary.TButton", font=(APP_FONT, 9, "bold"),
+                    foreground="#ffffff", background=BRAND_BLUE, bordercolor=BRAND_BLUE,
+                    padding=(10, 3), relief="flat")
+    style.map("Primary.TButton",
+              background=[("active", BRAND_BLUE_DARK), ("pressed", BRAND_BLUE_DARK)],
+              foreground=[("disabled", "#cfd9e8")])
+
+    # 标签 / 状态
+    style.configure("Muted.TLabel", foreground=TEXT_MUTED, font=(APP_FONT, 9))
+    style.configure("Brand.TLabel", foreground=BRAND_BLUE, font=(APP_FONT, 9))
+
+    # 输入文本区（ScrolledText 内部用 Text 控件，走 option 配置）
+    style.configure("TFrame", background=BG_MAIN)
+    style.configure("Card.TFrame", background=BG_CARD)
+
+    # 表格
+    style.configure("Treeview", font=(APP_FONT, 10), rowheight=28,
+                    background=BG_CARD, fieldbackground=BG_CARD, foreground=TEXT_MID,
+                    bordercolor=BORDER, borderwidth=0)
+    style.configure("Treeview.Heading", font=(APP_FONT, 10, "bold"),
+                    background="#eef2f9", foreground=TEXT_DARK, relief="flat",
+                    borderwidth=0, padding=(6, 8))
+    style.map("Treeview.Heading", background=[("active", "#e2e9f3")])
+    style.map("Treeview",
+              background=[("selected", "#dbe7ff")],
+              foreground=[("selected", TEXT_DARK)])
+
+    return style
+
+
+def _status_color(status):
+    """根据物流状态返回着色标签（有 / 无 / 失败）。"""
+    return {
+        "有": STATUS_HAS,
+        "无": STATUS_NONE,
+        "失败": STATUS_FAIL,
+    }.get(status, TEXT_MID)
+
+
+# ---------------------------------------------------------------------------
 # 图形界面
 # ---------------------------------------------------------------------------
 
@@ -317,9 +408,11 @@ class App:
     def __init__(self, root):
         self.root = root
         self.root.title(f"聚水潭物流轨迹批量查询工具 v{updater.VERSION}")
-        self.root.geometry("960x720")
+        self.root.geometry("960x680")
+        self.root.configure(bg=BG_MAIN)
         self._set_window_icon()
-        self._center_window(960, 720)
+        self._center_window(960, 680)
+        self.style = apply_theme(root)  # 统一品牌主题
         try:
             self.cookies = load_cookies()
         except Exception:
@@ -378,64 +471,88 @@ class App:
 
     # ---- UI 构建 ----
     def _build_ui(self):
-        pad = {"padx": 8, "pady": 4}
+        pad = {"padx": 12, "pady": 5}
 
-        # 顶部：Cookie 状态
-        top = ttk.LabelFrame(self.root, text="登录 Cookie")
+        # ===== 登录 Cookie 卡片（紧凑） =====
+        top = ttk.LabelFrame(self.root, text="登录 Cookie", style="Card.TLabelframe")
         top.pack(fill="x", **pad)
         self.cookie_status = tk.StringVar(value="")
-        ttk.Label(top, textvariable=self.cookie_status).pack(side="left", **pad)
-        ttk.Button(top, text="重新设置 Cookie", command=self._set_cookie).pack(side="right", **pad)
+        self.cookie_label = tk.Label(top, textvariable=self.cookie_status,
+                                     bg=BG_CARD, fg=TEXT_MID, font=(APP_FONT, 9), anchor="w")
+        self.cookie_label.pack(side="left", padx=(12, 4), pady=3)
+        ttk.Button(top, text="重置", command=self._set_cookie).pack(side="right", padx=12, pady=3)
 
-        # 输入区
-        inp = ttk.LabelFrame(self.root, text="出仓单号（多个用逗号/空格/换行分隔）")
+        # ===== 输入区卡片 =====
+        inp = ttk.LabelFrame(self.root, text="出仓单号（多个用逗号 / 空格 / 换行分隔）",
+                             style="Card.TLabelframe")
         inp.pack(fill="both", expand=False, **pad)
-        self.id_text = scrolledtext.ScrolledText(inp, height=6)
-        self.id_text.pack(fill="both", expand=True, **pad)
+        self.id_text = scrolledtext.ScrolledText(
+            inp, height=5, wrap="word", relief="solid", borderwidth=1,
+            bg=BG_INPUT, fg=TEXT_DARK, insertbackground=TEXT_DARK,
+            selectbackground="#dbe7ff", font=(APP_FONT, 10), highlightthickness=0,
+        )
+        self.id_text.pack(fill="both", expand=True, padx=12, pady=(2, 4))
 
-        row = ttk.Frame(inp)
-        row.pack(fill="x", **pad)
-        ttk.Button(row, text="从文件读取", command=self._load_from_file).pack(side="left", padx=4)
-        ttk.Button(row, text="开始查询", command=self._start).pack(side="left", padx=4)
+        row = ttk.Frame(inp, style="Card.TFrame")
+        row.pack(fill="x", padx=12, pady=(2, 8))
+        ttk.Button(row, text="从文件读取", command=self._load_from_file).pack(side="left", padx=(0, 4))
+        ttk.Button(row, text="开始查询", style="Primary.TButton", command=self._start).pack(side="left", padx=(0, 4))
         self.pause_btn = ttk.Button(row, text="暂停", command=self._toggle_pause)
-        self.pause_btn.pack(side="left", padx=4)
-        ttk.Button(row, text="导出 CSV", command=self._export).pack(side="left", padx=4)
-        ttk.Button(row, text="复制出仓单号", command=self._copy_io_id).pack(side="left", padx=4)
-        ttk.Button(row, text="复制快递单号", command=self._copy_express_no).pack(side="left", padx=4)
+        self.pause_btn.pack(side="left", padx=(0, 4))
+        ttk.Button(row, text="导出 CSV", command=self._export).pack(side="left", padx=(0, 4))
+        ttk.Button(row, text="复制出仓单号", command=self._copy_io_id).pack(side="left", padx=(0, 4))
+        ttk.Button(row, text="复制快递单号", command=self._copy_express_no).pack(side="left", padx=(0, 4))
         self.progress = tk.StringVar(value="待开始")
-        ttk.Label(row, textvariable=self.progress).pack(side="right", padx=4)
+        self.progress_label = tk.Label(row, textvariable=self.progress,
+                                       bg=BG_CARD, fg=BRAND_BLUE, font=(APP_FONT, 9, "bold"))
+        self.progress_label.pack(side="right", padx=(12, 0))
 
-        # 结果表格
-        res = ttk.LabelFrame(self.root, text="查询结果")
-        res.pack(fill="both", expand=True, **pad)
-        cols = CSV_FIELDS
-        self.tree = ttk.Treeview(res, columns=cols, show="headings")
-        for c in cols:
-            self.tree.heading(c, text=c)
-            self.tree.column(c, width=110, anchor="center")
-        self.tree.column("最新轨迹", width=280, anchor="w")
-        # 垂直滚动条（上下滑动）
-        vsb = ttk.Scrollbar(res, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=vsb.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        vsb.pack(side="right", fill="y")
-
-        # 底部：第三方 AI 生图推荐（克制入口，点击跳转默认浏览器）
-        bottom = ttk.Frame(self.root)
-        bottom.pack(fill="x", **pad)
+        # ===== 底部状态栏（先 pack，固定在底部，避免被结果区挤掉） =====
+        bottom = ttk.Frame(self.root, style="TFrame")
+        bottom.pack(side="bottom", fill="x", padx=14, pady=(4, 10))
         self.update_btn = ttk.Button(bottom, text="检查更新", command=self._check_update)
         self.update_btn.pack(side="left")
-        self.update_status = ttk.Label(bottom, text=f"v{updater.VERSION}")
+        self.update_status = ttk.Label(bottom, text=f"v{updater.VERSION}", style="Muted.TLabel")
         self.update_status.pack(side="left", padx=8)
         self.tugemiao_btn = tk.Label(
             bottom,
             text="推荐 · 图个妙（AI 生图，第三方服务）",
-            fg="#1a73e8",
+            fg=BRAND_BLUE,
             cursor="hand2",
-            font=("微软雅黑", 9),
+            font=(APP_FONT, 9),
+            bg=BG_MAIN,
         )
         self.tugemiao_btn.pack(side="right")
         self.tugemiao_btn.bind("<Button-1>", lambda e: self._open_tugemiao())
+
+        # ===== 结果表格卡片 =====
+        res = ttk.LabelFrame(self.root, text="查询结果", style="Card.TLabelframe")
+        res.pack(fill="both", expand=True, **pad)
+        cols = CSV_FIELDS
+        self.tree = ttk.Treeview(res, columns=cols, show="headings")
+        # 列宽（保证「轨迹时间」在默认窗口宽度下可见）
+        col_widths = {
+            "出仓单号": 130, "快递单号": 130, "物流状态": 70,
+            "物流公司": 90, "最新状态": 90, "最新轨迹": 260, "轨迹时间": 150,
+        }
+        for c in cols:
+            self.tree.heading(c, text=c)
+            self.tree.column(c, width=col_widths.get(c, 120), anchor="center")
+        self.tree.column("出仓单号", anchor="w")
+        self.tree.column("快递单号", anchor="w")
+        self.tree.column("最新轨迹", anchor="w")
+        # 斑马纹与状态着色
+        self.tree.tag_configure("odd", background="#fafcff")
+        self.tree.tag_configure("even", background="#ffffff")
+        for key, color in (("有", STATUS_HAS), ("无", STATUS_NONE), ("失败", STATUS_FAIL)):
+            self.tree.tag_configure(f"st_{key}", foreground=color)
+        # 垂直 + 水平滚动条
+        vsb = ttk.Scrollbar(res, orient="vertical", command=self.tree.yview)
+        hsb = ttk.Scrollbar(res, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        self.tree.pack(side="left", fill="both", expand=True, padx=(12, 0), pady=(4, 12))
+        vsb.pack(side="right", fill="y", pady=(4, 12))
+        hsb.pack(side="bottom", fill="x", padx=(12, 0))
 
     def _check_update(self, automatic=False):
         if self.update_btn.instate(["disabled"]):
@@ -512,8 +629,10 @@ class App:
     def _refresh_cookie_status(self):
         if self.cookies:
             self.cookie_status.set(f"已加载 Cookie（{len(self.cookies)} 项）")
+            self.cookie_label.configure(fg=STATUS_HAS)
         else:
             self.cookie_status.set("尚未设置 Cookie，请点击右侧按钮粘贴")
+            self.cookie_label.configure(fg=ACCENT_ORANGE)
 
     def _show_first_guide(self):
         """首次启动（无 Cookie）时的图文引导弹窗。"""
@@ -584,7 +703,7 @@ class App:
         ttk.Label(
             dlg,
             text="（获取方法：浏览器打开 erp321.com → 按 F12 → Console 控制台 → 输入 copy(document.cookie) 回车 → 回来粘贴）",
-            foreground="#666",
+            foreground=TEXT_MUTED,
         ).pack(anchor="w", padx=10, pady=(0, 4))
 
         txt = scrolledtext.ScrolledText(dlg, height=14)
@@ -920,7 +1039,13 @@ class App:
     def _append_row(self, row):
         vals = [row.get(f, "") for f in CSV_FIELDS]
         vals = ["" if v is None else v for v in vals]
-        iid = self.tree.insert("", "end", values=vals)
+        # 斑马纹 + 物流状态着色
+        n = len(self.tree.get_children())
+        tag = ("odd",) if n % 2 == 0 else ("even",)
+        status = str(row.get("物流状态", ""))
+        if status in ("有", "无", "失败"):
+            tag = tag + (f"st_{status}",)
+        iid = self.tree.insert("", "end", values=vals, tags=tag)
         # 最新数据永远插入在最底部，并自动滚动到可见位置
         self.tree.see(iid)
         self.tree.yview_moveto(1.0)
