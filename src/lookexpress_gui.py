@@ -27,7 +27,7 @@ import threading
 import time
 import tkinter as tk
 import webbrowser
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 import openpyxl
@@ -206,10 +206,12 @@ def build_params(io_id: str, company_id: str) -> dict:
     return params
 
 
-def fetch_raw(session, io_id: str) -> str:
+def fetch_raw(session, io_id: str, before_request=None) -> str:
     last_err = None
     company_id = company(session.cookies)
     for attempt in range(1, MAX_RETRIES + 2):
+        if before_request is not None:
+            before_request()
         try:
             resp = session.post(
                 URL,
@@ -248,14 +250,15 @@ def parse_response(text: str) -> dict:
 
     if isinstance(rv, list) and rv:
         first = rv[0]
-        return {
-            "快递单号": first.get("l_id", ""),
+        nodes = [{
+            "快递单号": node.get("l_id") or first.get("l_id", ""),
             "物流状态": "有",
-            "物流公司": first.get("lc_id", ""),
-            "最新状态": first.get("StatusSrc", ""),
-            "最新轨迹": first.get("detail", ""),
-            "轨迹时间": first.get("created", ""),
-        }
+            "物流公司": node.get("lc_id") or first.get("lc_id", ""),
+            "最新状态": node.get("StatusSrc", ""),
+            "最新轨迹": node.get("detail", ""),
+            "轨迹时间": node.get("created", ""),
+        } for node in rv]
+        return {**nodes[0], "_nodes": nodes}
     return {
         "快递单号": None,
         "物流状态": "无",
@@ -429,7 +432,8 @@ class App:
         self._pause_event = threading.Event()  # 暂停用事件
         self._pause_event.set()
         self._consec_fail = 0      # 连续失败计数
-        self._fail_lock = threading.Lock()  # 失败计数锁
+        self._closing = False
+        self.root.bind("<Destroy>", self._close_queries, add="+")  # 失败计数锁
         self._start_time = 0.0     # 本次抓取开始时间（用于统计耗时）
 
         self._build_ui()
@@ -823,7 +827,22 @@ class App:
         self._start_time = time.time()  # 记录开始时间
         self._running = True
         self.progress.set(f"共 {len(ids)} 个，开始抓取...")
-        threading.Thread(target=self._worker, args=(ids,), daemon=True).start()
+        self._poll_id = None
+        self._total = len(ids)
+        self._pending = iter(ids)
+        self._pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+        self._active = {}
+        self._poll_queries()
+
+    def _close_queries(self, event):
+        if event.widget is self.root:
+            self._closing = True
+            self._pause_event.set()
+
+    def _before_request(self):
+        self._pause_event.wait()
+        if self._closing:
+            raise RuntimeError("窗口已关闭")
 
     def _fetch_one(self, io_id):
         """抓取单个出仓单号，返回 (io_id, row)。"""
@@ -832,7 +851,7 @@ class App:
 
         row = {"出仓单号": io_id}
         try:
-            raw = fetch_raw(self.session, io_id)
+            raw = fetch_raw(self.session, io_id, self._before_request)
             parsed = parse_response(raw)
         except (RuntimeError, ValueError):
             parsed = {
@@ -846,79 +865,48 @@ class App:
         row.update(parsed)
         return io_id, row
 
-    def _worker(self, ids):
-        try:
-            done_count = 0
-            total = len(ids)
-            # 注意：暂停用事件在并发 worker 里也需检查，但为简化，采用顺序提交+并发执行
-            with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-                futures = {}
-                for io_id in ids:
-                    # 若用户手动暂停，等待解除
-                    self._pause_event.wait()
-                    # 若连续失败触发自动暂停，等待用户点「继续」解除
-                    self._pause_event.wait()
-                    futures[pool.submit(self._fetch_one, io_id)] = io_id
+    def _poll_queries(self):
+        """由主线程收取结果和补充任务，暂停期间保留已完成的请求。"""
+        self._poll_id = None
+        if self._paused or self._closing:
+            return
+        for future, io_id in list(self._active.items()):
+            if not future.done():
+                continue
+            del self._active[future]
+            try:
+                _, row = future.result()
+            except Exception:
+                row = {"出仓单号": io_id, "物流状态": "失败"}
+            self.results.append(row)
+            self._append_row(row)
+            self.progress.set(f"[{len(self.results)}/{self._total}] {io_id} 完成")
+            self._consec_fail = self._consec_fail + 1 if row["物流状态"] == "失败" else 0
+            if self._consec_fail >= MAX_CONSECUTIVE_FAIL and len(self.results) < self._total:
+                self._toggle_pause()
+                messagebox.showwarning("自动暂停",
+                    f"连续失败 {self._consec_fail} 次，已自动暂停。请检查 Cookie 或网络后点「继续」。")
+                return
 
-                for fut in as_completed(futures):
-                    io_id = futures[fut]
-                    try:
-                        _io, row = fut.result()
-                    except Exception:
-                        row = {
-                            "出仓单号": io_id, "快递单号": None, "物流状态": "失败",
-                            "物流公司": None, "最新状态": None,
-                            "最新轨迹": None, "轨迹时间": None,
-                        }
+        while len(self._active) < MAX_WORKERS:
+            io_id = next(self._pending, None)
+            if io_id is None:
+                break
+            self._active[self._pool.submit(self._fetch_one, io_id)] = io_id
 
-                    # 更新连续失败计数
-                    failed = row.get("物流状态") == "失败"
-                    with self._fail_lock:
-                        if failed:
-                            self._consec_fail += 1
-                        else:
-                            self._consec_fail = 0
-                        consec = self._consec_fail
-
-                    self.results.append(row)
-                    done_count += 1
-
-                    # 更新 UI（线程安全）
-                    self.root.after(0, self._append_row, row)
-                    self.root.after(0, self.progress.set,
-                                    f"[{done_count}/{total}] {io_id} 完成")
-
-                    # 连续失败达到阈值 -> 自动暂停并提示
-                    if consec >= MAX_CONSECUTIVE_FAIL:
-                        self._paused = True
-                        self._pause_event.clear()
-                        self.root.after(0, self._refresh_pause_btn)
-                        self.root.after(0, lambda: messagebox.showwarning(
-                            "自动暂停",
-                            f"连续失败 {consec} 次，已自动暂停。\n请检查 Cookie/网络后点「继续」重试。"
-                        ))
-                        # 等待用户手动继续
-                        self._pause_event.wait()
-
-            # 统计结果
-            elapsed = time.time() - self._start_time
-            has = sum(1 for r in self.results if r.get("物流状态") == "有")
-            none = sum(1 for r in self.results if r.get("物流状态") == "无")
-            fail = sum(1 for r in self.results if r.get("物流状态") == "失败")
-            summary = {
-                "total": total,
-                "has": has,
-                "none": none,
-                "fail": fail,
-                "elapsed": elapsed,
-            }
-            self.root.after(0, self.progress.set, f"全部完成，共 {total} 条")
-            self.root.after(0, self._on_done, summary)
-        finally:
-            self._running = False
-            self._paused = False
-            self._pause_event.set()
-            self.root.after(0, self._refresh_pause_btn)
+        if self._active:
+            self._poll_id = self.root.after(40, self._poll_queries)
+            return
+        self._pool.shutdown(wait=False)
+        self._running = False
+        self.progress.set(f"全部完成，共 {self._total} 条")
+        self._on_done({
+            "total": self._total,
+            "has": sum(r["物流状态"] == "有" for r in self.results),
+            "none": sum(r["物流状态"] == "无" for r in self.results),
+            "fail": sum(r["物流状态"] == "失败" for r in self.results),
+            "elapsed": time.time() - self._start_time,
+        })
 
     def _on_done(self, summary):
         total = summary["total"]
@@ -950,9 +938,14 @@ class App:
         self._paused = not self._paused
         if self._paused:
             self._pause_event.clear()
-            self.progress.set("已暂停")
+            if self._poll_id is not None:
+                self.root.after_cancel(self._poll_id)
+            self.progress.set(f"已暂停 [{len(self.results)}/{self._total}]")
         else:
+            self._consec_fail = 0
             self._pause_event.set()
+            self.progress.set(f"继续查询 [{len(self.results)}/{self._total}]")
+            self._poll_id = self.root.after(0, self._poll_queries)
         self._refresh_pause_btn()
 
     def _refresh_pause_btn(self):
@@ -1076,12 +1069,20 @@ class App:
         )
         if not path:
             return
-        with open(path, "w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
-            writer.writeheader()
-            for r in self.results:
-                writer.writerow(r)
-        messagebox.showinfo("成功", f"已导出到：\n{path}")
+        count = 0
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f)
+                writer.writerow(["出仓单号", "快递单号", "物流轨迹", "物流公司",
+                                 "节点状态", "轨迹详情", "轨迹时间"])
+                for result in self.results:
+                    for node in result.get("_nodes") or [result]:
+                        writer.writerow([result["出仓单号"]] + [node.get(k) for k in CSV_FIELDS[1:]])
+                        count += 1
+        except OSError as exc:
+            messagebox.showerror("导出失败", str(exc))
+            return
+        messagebox.showinfo("成功", f"已导出 {len(self.results)} 个出仓单，共 {count} 行\n{path}")
 
 
 def main():
