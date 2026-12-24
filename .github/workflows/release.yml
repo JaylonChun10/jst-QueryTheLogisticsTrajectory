@@ -1,0 +1,62 @@
+name: Windows release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - run: python tools/check_release.py
+      - name: Set release version and repository
+        shell: python
+        run: |
+          import os, re, pathlib
+          tag = os.environ["GITHUB_REF_NAME"]
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+              raise SystemExit("Expected vX.Y.Z")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          pathlib.Path("src/release_info.py").write_text(
+              f"VERSION = {tag[1:]!r}\nREPOSITORY = {repo!r}\n", encoding="utf-8")
+      - run: python -m pip install pywin32 requests openpyxl xlrd "pyinstaller>=6.9,<7"
+      - run: python -m unittest discover -s tests -v
+      - run: python -m PyInstaller --noconfirm src/聚水潭物流轨迹查询.spec
+      - name: Publish Windows executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Rename-Item -LiteralPath 'dist/聚水潭物流轨迹查询.exe' -NewName 'lookexpress-windows-x64.exe'
+          $file = Get-Item dist/lookexpress-windows-x64.exe
+          $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/$($file.Name)"
+          @{
+            tag_name = $env:GITHUB_REF_NAME
+            draft = $false
+            prerelease = $false
+            assets = @(@{name=$file.Name; size=$file.Length; digest="sha256:$hash"; browser_download_url=$url})
+          } | ConvertTo-Json -Depth 4 | Set-Content dist/update.json -Encoding utf8NoBOM
+          gh release create "$env:GITHUB_REF_NAME" dist/lookexpress-windows-x64.exe dist/update.json --verify-tag --generate-notes
+
+      - name: Remove retired releases after verified replacement
+        if: github.ref == 'refs/tags/v1.0.5'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = gh release view v1.0.5 --json assets --jq '.assets[].name'
+          if ($LASTEXITCODE -or $assets -notcontains 'lookexpress-windows-x64.exe' -or $assets -notcontains 'update.json') { throw 'Missing new assets' }
+          foreach ($tag in 'v1.0.2','v1.0.3','v1.0.4') {
+            gh release delete $tag --yes
+            if ($LASTEXITCODE) { throw "Failed to retire $tag" }
+          }

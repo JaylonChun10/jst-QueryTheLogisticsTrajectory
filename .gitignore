@@ -1,0 +1,40 @@
+# 登录凭据（敏感，绝不提交）
+cookies.json
+dist/cookies.json
+/dist/
+*.exe.bak
+
+# Python 缓存
+__pycache__/
+*.pyc
+*.pyo
+
+# PyInstaller 中间产物
+build/
+*.spec.bak
+
+# 本地数据
+express_result.csv
+
+# IDE / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 本地工作区数据
+.workbuddy/
+
+# 根目录散落文件（已分类归档到 src/ assets/，此处不重复提交）
+/lookexpress_gui.py
+/聚水潭物流轨迹查询.spec
+/test.txt
+/app_icon.ico
+/app_icon.png
+/app_icon.miora
+/app_icon_transparent.png
+
+*.dpapi
+/release/*.exe
+*.bundle
+.env
