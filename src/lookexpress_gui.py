@@ -532,12 +532,12 @@ class App:
         self.tree = ttk.Treeview(res, columns=cols, show="headings")
         # 列宽（保证「轨迹时间」在默认窗口宽度下可见）
         col_widths = {
-            "出仓单号": 130, "快递单号": 130, "物流状态": 70,
-            "物流公司": 90, "最新状态": 90, "最新轨迹": 260, "轨迹时间": 150,
+            "出仓单号": 95, "快递单号": 145, "物流状态": 70,
+            "物流公司": 70, "最新状态": 85, "最新轨迹": 275, "轨迹时间": 170,
         }
         for c in cols:
-            self.tree.heading(c, text=c)
-            self.tree.column(c, width=col_widths.get(c, 120), anchor="center")
+            self.tree.heading(c, text="物流轨迹" if c == "物流状态" else c)
+            self.tree.column(c, width=col_widths[c], anchor="center", stretch=c != "最新轨迹")
         self.tree.column("出仓单号", anchor="w")
         self.tree.column("快递单号", anchor="w")
         self.tree.column("最新轨迹", anchor="w")
